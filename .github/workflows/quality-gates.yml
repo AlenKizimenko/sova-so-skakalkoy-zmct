@@ -32,7 +32,7 @@ jobs:
             echo "run_ml_evals=true" >> "$GITHUB_OUTPUT"
           else
             git fetch --no-tags origin "${{ github.base_ref }}"
-            if git diff --name-only "FETCH_HEAD...HEAD" | grep -Eq '^(ml/|backend/|docs/quality/golden-dataset/|tests/evals/)'; then
+            if git diff --name-only "FETCH_HEAD...HEAD" | grep -Eq '^(ml/|backend/|services/|docs/quality/golden-dataset/|tests/|requirements|api/|.github/workflows/)'; then
               echo "run_ml_evals=true" >> "$GITHUB_OUTPUT"
             else
               echo "run_ml_evals=false" >> "$GITHUB_OUTPUT"
@@ -42,7 +42,10 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: requirements-ai.txt
+          cache-dependency-path: |
+            requirements-ai.txt
+            requirements-quality.txt
+      - run: pip install -r requirements-quality.txt
       - name: Verify tracked quality gate inputs
         run: |
           git ls-files --error-unmatch tests/evals/quality_gate.py tests/evals/quality-thresholds.json docs/quality/golden-dataset/v3.jsonl
@@ -72,8 +75,16 @@ jobs:
               raise SystemExit(f"Expected an actual S1 threshold violation: {data}")
           print("Gate rejected the recorded baseline by S1 threshold")
           PY
-      - run: pip install -r requirements-ai.txt
-      - run: python -m pytest -q
+      - name: Critical use cases (explicit UC evidence)
+        run: python -m pytest -q tests/test_uc.py --junitxml=quality-unit/critical-uc.xml
+      - name: All deterministic tests
+        run: python -m pytest -q --junitxml=quality-unit/all-tests.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: critical-test-evidence
+          path: quality-unit/
+          retention-days: 30
 
   full-evals:
     name: Full golden dataset shard ${{ matrix.shard }}
@@ -100,8 +111,10 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-          cache-dependency-path: requirements-ai.txt
-      - run: pip install -r requirements-ai.txt
+          cache-dependency-path: |
+            requirements-ai.txt
+            requirements-quality.txt
+      - run: pip install -r requirements-quality.txt
       - uses: actions/cache@v4
         with:
           path: /home/runner/.cache/sova-ollama-models
@@ -167,6 +180,9 @@ jobs:
         with:
           pattern: quality-shard-*
           path: quality-results
+      - name: Install aggregator dependencies
+        if: needs.critical.outputs.run_ml_evals == 'true'
+        run: pip install -r requirements-quality.txt
       - name: Enforce quality thresholds on complete results
         if: needs.critical.outputs.run_ml_evals == 'true'
         run: >-
