@@ -1,4 +1,4 @@
-from ml.extraction_guards import source_guards
+from ml.extraction_guards import source_guards, quarantine_references
 
 
 def test_missing_facts_not_invented_for_month_only_announcement():
@@ -35,3 +35,19 @@ def test_tomorrow_and_date_ranges_are_not_overwritten_with_single_day():
     actual = source_guards(event,'Семинар 10–15 декабря 2026','2026-12-10')
     assert actual['date_start'] == '2026-12-10'
     assert actual['date_end'] == '2026-12-15'
+
+
+def test_reference_quarantine_covers_scheme_bare_host_and_issues():
+    source = {'event':{'registration':'https://untrusted.invalid/pay',
+                       'description':'Запись на other.invalid/form','price':0},
+              'issues':[{'evidence':'https://untrusted.invalid/pay'}]}
+    clean = quarantine_references(source)
+    assert clean['event'] == {'registration':None,'description':None,'price':0}
+    assert all(i.get('evidence') is None for i in clean['issues'])
+    assert sum(i.get('blocking',False) for i in clean['issues']) == 2
+    assert source['event']['registration'] is not None
+
+
+def test_quarantine_does_not_remove_plain_registration():
+    source = {'event':{'registration':'в личные сообщения','price':700},'issues':[]}
+    assert quarantine_references(source) == source
